@@ -168,6 +168,31 @@
   // auf "Lädt ..." umstellen - sonst kann ein Doppelklick dieselbe Anfrage
   // zweimal losschicken, und man sieht von aussen nicht, ob ueberhaupt
   // etwas passiert oder alles wirklich haengt.
+  // Sicherheitsfrage Ja/Abbrechen. Im installierten Programm ersetzt Tauri
+  // window.confirm durch eine Version, die NICHT wartet (gibt sofort ein
+  // Promise zurueck) - "if (!confirm(...))" liess Loeschen/Stornieren dann
+  // ohne Rueckfrage durch. Darum immer diese Funktion: liefert ein Promise
+  // mit true/false, im Zweifel false.
+  function frage(text) {
+    var d = window.__TAURI__ && window.__TAURI__.dialog;
+    if (d && typeof d.ask === "function") {
+      return d.ask(text, { title: "Atelierbuch Straub", kind: "warning", okLabel: "Ja", cancelLabel: "Abbrechen" })
+        .then(function (ja) { return ja === true; })
+        .catch(function () { return false; });
+    }
+    try { return Promise.resolve(window.confirm(text) === true); } catch (e) { return Promise.resolve(false); }
+  }
+
+  // Hinweis mit OK - wartet, bis er geschlossen ist.
+  function melden(text) {
+    var d = window.__TAURI__ && window.__TAURI__.dialog;
+    if (d && typeof d.message === "function") {
+      return d.message(text, { title: "Atelierbuch Straub", kind: "info" }).catch(function () {});
+    }
+    try { window.alert(text); } catch (e) {}
+    return Promise.resolve();
+  }
+
   function knopfSperren(knopf, gesperrt) {
     if (!knopf) return;
     knopf.disabled = gesperrt;
@@ -1355,9 +1380,9 @@
 
     var loeschenKnopf = elBlatt.querySelector("#kundeLoeschenKnopf");
     if (loeschenKnopf) {
-      loeschenKnopf.addEventListener("click", function () {
+      loeschenKnopf.addEventListener("click", async function () {
         var k = aktuellerKunde;
-        if (!confirm("Kunde „" + k.vorname + " " + k.name + "“ (Nr. " + k.nummer + ") wirklich endgültig löschen?")) return;
+        if (!await frage("Kunde „" + k.vorname + " " + k.name + "“ (Nr. " + k.nummer + ") wirklich endgültig löschen?")) return;
         invoke("kunde_loeschen", { kunde_id: k.id })
           .then(function () {
             gewaehlteId = null;
@@ -1413,11 +1438,11 @@
       });
     });
     elBlatt.querySelectorAll("[data-storno]").forEach(function (b) {
-      b.addEventListener("click", function () {
+      b.addEventListener("click", async function () {
         var a = aktuelleAuftraege.filter(function (x) { return x.id === Number(b.dataset.storno); })[0];
         if (!a) return;
         var was = a.status === "Abgeholt" ? "Rechnung" : "Auftrag";
-        if (!confirm(was + " Nr. " + a.rechnungsnummer + " (CHF " + chf(a.summe) + ") stornieren?\n\n" +
+        if (!await frage(was + " Nr. " + a.rechnungsnummer + " (CHF " + chf(a.summe) + ") stornieren?\n\n" +
           "Er bleibt mit seiner Nummer sichtbar, zählt aber nicht mehr im Umsatz und nicht mehr als offen. " +
           "Das Storno lässt sich jederzeit wieder aufheben.")) return;
         knopfSperren(b, true);
@@ -1837,8 +1862,8 @@
       });
     });
     elStEigeneListe.querySelectorAll("button[data-id]").forEach(function (knopf) {
-      knopf.addEventListener("click", function () {
-        if (!confirm("Diesen Stunden-Eintrag wirklich löschen?")) return;
+      knopf.addEventListener("click", async function () {
+        if (!await frage("Diesen Stunden-Eintrag wirklich löschen?")) return;
         invoke("stunden_loeschen", { id: Number(knopf.dataset.id), benutzer_id: maPersonIdAktuell() })
           .then(stMonatLaden)
           .catch(function (e) { alert(fehlerText(e)); });
@@ -2600,8 +2625,8 @@
             '<button type="button" class="weg" data-einnahme-id="' + e.id + '" title="Einnahme löschen">×</button></td></tr>';
         }).join("");
         el.querySelectorAll("button[data-einnahme-id]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            if (!confirm("Diese Einnahme wirklich löschen?")) return;
+          btn.addEventListener("click", async function () {
+            if (!await frage("Diese Einnahme wirklich löschen?")) return;
             invoke("einnahme_extern_loeschen", { id: Number(btn.dataset.einnahmeId) })
               .then(thJahrLaden)
               .catch(function (e) { alert(fehlerText(e)); });
@@ -2672,8 +2697,8 @@
       });
     });
     elThListe.querySelectorAll("button[data-id]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        if (!confirm("Diese Ausgabe wirklich löschen?")) return;
+      btn.addEventListener("click", async function () {
+        if (!await frage("Diese Ausgabe wirklich löschen?")) return;
         invoke("ausgabe_loeschen", { id: Number(btn.getAttribute("data-id")) })
           .then(thJahrLaden)
           .catch(function (e) { alert(fehlerText(e)); });
@@ -4502,10 +4527,10 @@
       .then(function () { elKorrektur.close(); if (opt.danach) opt.danach(); })
       .catch(function (e) { korrekturFehler(e); knopfSperren(knopf, false); });
   });
-  document.getElementById("kd-loeschen").addEventListener("click", function () {
+  document.getElementById("kd-loeschen").addEventListener("click", async function () {
     var opt = korrekturAktuell;
     if (!opt || !opt.loeschen) return;
-    if (!confirm(opt.loeschen.frage)) return;
+    if (!await frage(opt.loeschen.frage)) return;
     opt.loeschen.aktion()
       .then(function () { elKorrektur.close(); if (opt.danach) opt.danach(); })
       .catch(korrekturFehler);
@@ -4523,16 +4548,16 @@
       .open({ multiple: false, filters: [{ name: "Atelierbuch-Daten", extensions: ["atelierbuch", "sqlite3"] }] })
       .then(function (pfad) {
         if (!pfad) return;
-        return invoke("datenpaket_pruefen", { pfad: pfad }).then(function (info) {
-          var frage = "Daten-Paket einspielen?\n\n" +
+        return invoke("datenpaket_pruefen", { pfad: pfad }).then(async function (info) {
+          var text = "Daten-Paket einspielen?\n\n" +
             info.kunden + " Kundinnen, " + info.auftraege + " Aufträge, " + info.ausgaben + " Ausgaben, " +
             info.einnahmen_excel + " Einnahmen aus Excel, " + info.stunden + " Stunden-Einträge.\n" +
             "Anmelden danach mit: " + (info.konten.join(", ") || "–") + ".\n\n" +
             "Die Daten auf diesem PC werden dadurch ersetzt (vorher wird automatisch gesichert).";
-          if (!confirm(frage)) return;
+          if (!await frage(text)) return;
           knopfSperren(knopf, true);
-          return invoke("datenpaket_einspielen", { pfad: pfad }).then(function () {
-            alert("Eingespielt. Das Programm startet neu – bitte mit einem der Konten anmelden: " + info.konten.join(", "));
+          return invoke("datenpaket_einspielen", { pfad: pfad }).then(async function () {
+            await melden("Eingespielt. Das Programm startet neu – bitte mit einem der Konten anmelden: " + info.konten.join(", "));
             location.reload();
           });
         });
@@ -4592,8 +4617,8 @@
       });
   }
 
-  function updateInstallieren(knopf) {
-    if (!confirm("Jetzt aktualisieren? Das Programm lädt die neue Version herunter, schliesst sich und startet danach neu. Ihre Daten bleiben erhalten.")) return;
+  async function updateInstallieren(knopf) {
+    if (!await frage("Jetzt aktualisieren? Das Programm lädt die neue Version herunter, schliesst sich und startet danach neu. Ihre Daten bleiben erhalten.")) return;
     knopfSperren(knopf, true);
     knopf.textContent = "Wird heruntergeladen …";
     invoke("update_installieren").catch(function (e) {
