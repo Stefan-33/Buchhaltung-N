@@ -1027,7 +1027,8 @@
     // "Abgeholt" laesst sich nicht einfach setzen - abgeschlossen ist ein
     // Auftrag erst mit dem Abrechnen (Zahlart, Beleg). Die letzte Option
     // fuehrt deshalb direkt dorthin.
-    return '<select class="status-wahl st-' + art + '" data-status-id="' + a.id + '" data-status-kunde="' + a.kunde_id + '" aria-label="Status">' +
+    var kundeId = a.kunde_id || (aktuellerKunde ? aktuellerKunde.id : "");
+    return '<select class="status-wahl st-' + art + '" data-status-id="' + a.id + '" data-status-kunde="' + kundeId + '" aria-label="Status">' +
       STATUS_LAUFEND.map(function (s) {
         return "<option" + (s === a.status ? " selected" : "") + ">" + s + "</option>";
       }).join("") + '<option value="__abrechnen">Abgeholt → abrechnen …</option></select>';
@@ -1037,7 +1038,15 @@
     container.querySelectorAll("select[data-status-id]").forEach(function (sel) {
       sel.addEventListener("change", function () {
         if (sel.value === "__abrechnen") {
-          kundeOeffnen(Number(sel.dataset.statusKunde), Number(sel.dataset.statusId));
+          var auftragId = Number(sel.dataset.statusId);
+          // Im Kundenblatt selbst (dort tragen die Auftraege keine
+          // Kunden-Nr.): direkt abrechnen, ohne das Blatt neu zu laden.
+          var hier = aktuellerKunde && elBlatt.contains(sel)
+            ? aktuelleAuftraege.filter(function (x) { return x.id === auftragId; })[0]
+            : null;
+          if (hier) { abrechnenStarten(hier); return; }
+          var kundeId = Number(sel.dataset.statusKunde) || (aktuellerKunde ? aktuellerKunde.id : 0);
+          kundeOeffnen(kundeId, auftragId);
           return;
         }
         invoke("auftrag_status_setzen", { auftrag_id: Number(sel.dataset.statusId), status: sel.value })
@@ -1103,6 +1112,12 @@
   }
 
   function kundeLaden(id, abrechnenId) {
+    if (!(id > 0)) {
+      // Sollte nie vorkommen - lieber eine verstaendliche Meldung als ein
+      // technischer Fehlertext.
+      elBlatt.innerHTML = '<p class="leer" style="padding:40px">Kunde nicht gefunden – bitte links in der Liste anklicken.</p>';
+      return;
+    }
     posten = [neuePostenzeile()];
     zahlart = "Bar";
     letzteQuittung = null;
