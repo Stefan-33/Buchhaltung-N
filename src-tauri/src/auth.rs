@@ -203,6 +203,115 @@ pub fn passwort_aendern(conn: &Connection, benutzer_id: i64, neues_passwort: &st
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Passwort vergessen: Das Passwort selbst laesst sich nie auslesen (nur der
+// Argon2-Hash ist gespeichert). Zuruecksetzen geht mit einem Code, den das
+// Programm in eine Datei im eigenen Dokumente-Ordner schreibt - wer an diese
+// Datei kommt, sitzt ohnehin an diesem PC und koennte auch die Datenbank
+// selbst oeffnen. Der Code gilt 30 Minuten und hoechstens 5 Versuche.
+// ---------------------------------------------------------------------------
+
+const RESET_SCHLUESSEL: &str = "passwort_reset";
+const RESET_GUELTIG_SEKUNDEN: i64 = 30 * 60;
+const RESET_MAX_VERSUCHE: i64 = 5;
+pub const RESET_DATEINAME: &str = "Passwort-Code.txt";
+
+#[derive(Debug, Serialize)]
+pub struct ResetKonto {
+    pub anzeigename: String,
+    pub benutzername: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResetStart {
+    /// Wo der Code steht (zum Anzeigen).
+    pub datei: String,
+    /// Die Konten zum Anmelden - hilft, falls auch der Benutzername vergessen ging.
+    pub konten: Vec<ResetKonto>,
+}
+
+/// Neuen Code erzeugen, merken und in `ordner/Passwort-Code.txt` schreiben.
+pub fn passwort_reset_starten(conn: &Connection, ordner: &std::path::Path, jetzt: i64) -> Result<ResetStart, String> {
+    let code = format!("{:06}", OsRng.next_u32() % 1_000_000);
+    conn.execute(
+        "INSERT INTO einstellungen (schluessel, wert) VALUES (?1, ?2)
+         ON CONFLICT(schluessel) DO UPDATE SET wert = excluded.wert",
+        (RESET_SCHLUESSEL, format!("{code}|{}|0", jetzt + RESET_GUELTIG_SEKUNDEN)),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
+    let datei = ordner.join(RESET_DATEINAME);
+    let bis = chrono::DateTime::from_timestamp(jetzt + RESET_GUELTIG_SEKUNDEN, 0)
+        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default();
+    std::fs::write(
+        &datei,
+        format!(
+            "Atelierbuch Straub - Passwort zuruecksetzen\r\n\r\nCode: {code}\r\n\r\nGueltig bis {bis} Uhr.\r\n\r\n\
+             Diesen Code im Atelierbuch bei \"Passwort vergessen?\" eintippen.\r\n\
+             Wer den Code nicht angefordert hat: diese Datei einfach loeschen.\r\n"
+        ),
+    )
+    .map_err(|e| format!("Die Code-Datei konnte nicht geschrieben werden ({e})."))?;
+    let mut stmt = conn
+        .prepare("SELECT anzeigename, benutzername FROM benutzer WHERE hat_login = 1 ORDER BY anzeigename")
+        .map_err(|e| e.to_string())?;
+    let konten = stmt
+        .query_map([], |z| Ok(ResetKonto { anzeigename: z.get(0)?, benutzername: z.get(1)? }))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ResetStart { datei: datei.display().to_string(), konten })
+}
+
+/// Code pruefen und das neue Passwort setzen - danach ist man angemeldet.
+pub fn passwort_reset_abschliessen(
+    conn: &Connection,
+    code: &str,
+    benutzername: &str,
+    neues_passwort: &str,
+    jetzt: i64,
+) -> Result<Benutzer, String> {
+    let gespeichert: Option<String> = conn
+        .query_row("SELECT wert FROM einstellungen WHERE schluessel = ?1", [RESET_SCHLUESSEL], |z| z.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let verwerfen = || conn.execute("DELETE FROM einstellungen WHERE schluessel = ?1", [RESET_SCHLUESSEL]);
+    let teile: Vec<String> = gespeichert.unwrap_or_default().split('|').map(String::from).collect();
+    if teile.len() != 3 || teile[0].is_empty() {
+        return Err("Bitte zuerst einen Code anfordern.".to_string());
+    }
+    let bis: i64 = teile[1].parse().unwrap_or(0);
+    let versuche: i64 = teile[2].parse().unwrap_or(RESET_MAX_VERSUCHE);
+    if jetzt > bis || versuche >= RESET_MAX_VERSUCHE {
+        let _ = verwerfen();
+        return Err("Der Code ist abgelaufen. Bitte einen neuen Code anfordern.".to_string());
+    }
+    if code.trim() != teile[0] {
+        if versuche + 1 >= RESET_MAX_VERSUCHE {
+            let _ = verwerfen();
+            return Err("Zu viele falsche Codes. Bitte einen neuen Code anfordern.".to_string());
+        }
+        conn.execute(
+            "UPDATE einstellungen SET wert = ?2 WHERE schluessel = ?1",
+            (RESET_SCHLUESSEL, format!("{}|{}|{}", teile[0], bis, versuche + 1)),
+        )
+        .map_err(|e| e.to_string())?;
+        return Err("Der Code stimmt nicht. Bitte genau so abtippen, wie er in der Datei steht.".to_string());
+    }
+    if neues_passwort.chars().count() < 6 {
+        return Err("Das neue Passwort braucht mindestens 6 Zeichen.".to_string());
+    }
+    let id: Option<i64> = conn
+        .query_row("SELECT id FROM benutzer WHERE benutzername = ?1 AND hat_login = 1", [benutzername.trim()], |z| z.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let id = id.ok_or_else(|| "Diesen Benutzernamen gibt es nicht. Bitte einen aus der Liste wählen.".to_string())?;
+    passwort_aendern(conn, id, neues_passwort).map_err(|e| e.to_string())?;
+    verwerfen().map_err(|e| e.to_string())?;
+    anmelden(conn, benutzername.trim(), neues_passwort).map_err(|e| e.to_string())
+}
+
 /// "+ Mitarbeiterin anlegen": nimmt gleich das ganze Lohnprofil entgegen,
 /// aber nie einen Login - Stefan braucht das nicht, er traegt ihre Stunden
 /// selbst ein (ueber "Fuer wen?" beim Stunden-Import/-Erfassen). Benutzer-
@@ -368,5 +477,55 @@ mod tests {
         assert_eq!(aktualisiert.stundenlohn, Some(25.0));
         assert_eq!(aktualisiert.strasse, "Dorfstrasse 1");
         assert_eq!(aktualisiert.hat_login, angelegt.hat_login, "Login-Status bleibt unberuehrt");
+    }
+
+    // Passwort vergessen: Code aus der Datei, neues Passwort, angemeldet.
+    // Falscher Code zaehlt mit, nach 5 Versuchen oder 30 Minuten ist er weg.
+    #[test]
+    fn passwort_vergessen_mit_code_aus_der_datei() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::schema_fuer_tests_anlegen(&conn);
+        ersteinrichtung_abschliessen(&conn, "papa", "Beat", "altes-pw").unwrap();
+        let ordner = std::env::temp_dir().join(format!("atelierbuch-reset-{}", std::process::id()));
+        let jetzt = 1_800_000_000;
+
+        assert!(passwort_reset_abschliessen(&conn, "123456", "papa", "neues-pw", jetzt).is_err(), "ohne Anforderung kein Reset");
+        let start = passwort_reset_starten(&conn, &ordner, jetzt).unwrap();
+        assert_eq!(start.konten.len(), 1);
+        assert_eq!(start.konten[0].benutzername, "papa");
+        let inhalt = std::fs::read_to_string(&start.datei).unwrap();
+        let code: String = inhalt.lines().find(|z| z.starts_with("Code: ")).unwrap()[6..].trim().to_string();
+        assert_eq!(code.len(), 6);
+
+        let falsch = if code == "000000" { "111111" } else { "000000" };
+        assert!(passwort_reset_abschliessen(&conn, falsch, "papa", "neues-pw", jetzt).unwrap_err().contains("stimmt nicht"));
+        assert!(passwort_reset_abschliessen(&conn, &code, "papa", "kurz", jetzt).unwrap_err().contains("6 Zeichen"));
+        assert!(passwort_reset_abschliessen(&conn, &code, "mama", "neues-pw", jetzt).unwrap_err().contains("Benutzernamen"));
+        let b = passwort_reset_abschliessen(&conn, &code, " papa ", "neues-pw", jetzt + 60).unwrap();
+        assert_eq!(b.benutzername, "papa");
+        assert!(anmelden(&conn, "papa", "neues-pw").is_ok());
+        assert!(anmelden(&conn, "papa", "altes-pw").is_err());
+        assert!(passwort_reset_abschliessen(&conn, &code, "papa", "drittes", jetzt).is_err(), "Code nur einmal gueltig");
+
+        // Abgelaufen
+        let start = passwort_reset_starten(&conn, &ordner, jetzt).unwrap();
+        let code = std::fs::read_to_string(&start.datei).unwrap().lines().find(|z| z.starts_with("Code: ")).unwrap()[6..].trim().to_string();
+        assert!(passwort_reset_abschliessen(&conn, &code, "papa", "neues-pw2", jetzt + 31 * 60).unwrap_err().contains("abgelaufen"));
+
+        // Zu viele Versuche
+        let start = passwort_reset_starten(&conn, &ordner, jetzt).unwrap();
+        let code = std::fs::read_to_string(&start.datei).unwrap().lines().find(|z| z.starts_with("Code: ")).unwrap()[6..].trim().to_string();
+        let falsch = if code == "000000" { "111111" } else { "000000" };
+        for _ in 0..5 {
+            let _ = passwort_reset_abschliessen(&conn, falsch, "papa", "neues-pw2", jetzt);
+        }
+        assert!(passwort_reset_abschliessen(&conn, &code, "papa", "neues-pw2", jetzt).is_err(), "nach 5 Fehlversuchen gesperrt");
+        // Mitarbeiterinnen-Profile (ohne Login) tauchen nie auf und lassen sich nicht zuruecksetzen.
+        mitarbeiterin_anlegen(&conn, &NeueMitarbeiterin {
+            anzeigename: "Erika".into(), strasse: "".into(), plz_ort: "".into(), ahv_nummer: "".into(),
+            stundenlohn: None, geburtsdatum: "".into(), eintritt: "".into(), austritt: "".into(),
+        }).unwrap();
+        assert_eq!(passwort_reset_starten(&conn, &ordner, jetzt).unwrap().konten.len(), 1);
+        let _ = std::fs::remove_dir_all(&ordner);
     }
 }

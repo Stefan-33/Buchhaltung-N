@@ -97,6 +97,8 @@ pub fn run() {
             commands::einfuehrung_gesehen,
             commands::einfuehrung_merken,
             commands::erste_schritte,
+            commands::passwort_reset_starten,
+            commands::passwort_reset_abschliessen,
             commands::update_pruefen,
             commands::datenpaket_erstellen,
             commands::kundenordner_vorschau,

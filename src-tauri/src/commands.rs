@@ -622,3 +622,31 @@ pub fn erste_schritte(zustand: State<AppZustand>) -> Antwort<einstellungen::Erst
     let conn = verbindung_sperren(&zustand);
     einstellungen::erste_schritte(&conn).map_err(|e| e.to_string())
 }
+
+// Passwort vergessen (siehe auth.rs): Code in "Dokumente \ Atelierbuch Straub"
+// schreiben und die Datei im Explorer zeigen; danach Code + neues Passwort.
+fn reset_ordner() -> std::path::PathBuf {
+    let s = sicherung::sicherungs_ordner();
+    s.parent().map(std::path::Path::to_path_buf).unwrap_or(s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn passwort_reset_starten(zustand: State<AppZustand>) -> Antwort<auth::ResetStart> {
+    let conn = verbindung_sperren(&zustand);
+    let start = auth::passwort_reset_starten(&conn, &reset_ordner(), chrono::Utc::now().timestamp())?;
+    crate::uebergabe::im_explorer_zeigen(std::path::Path::new(&start.datei));
+    Ok(start)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn passwort_reset_abschliessen(
+    zustand: State<AppZustand>,
+    code: String,
+    benutzername: String,
+    neues_passwort: String,
+) -> Antwort<Benutzer> {
+    let conn = verbindung_sperren(&zustand);
+    let benutzer = auth::passwort_reset_abschliessen(&conn, &code, &benutzername, &neues_passwort, chrono::Utc::now().timestamp())?;
+    let _ = std::fs::remove_file(reset_ordner().join(auth::RESET_DATEINAME));
+    Ok(benutzer)
+}

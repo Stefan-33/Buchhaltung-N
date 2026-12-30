@@ -496,3 +496,8 @@ tr.thi-warn > td{background:var(--faden-matt);}
 .einfuehrung-ziel{outline:3px solid var(--gruen) !important;outline-offset:3px;border-radius:10px;animation:einfuehrung-puls 1.6s ease-in-out infinite;}
 @keyframes einfuehrung-puls{0%,100%{box-shadow:0 0 0 0 rgba(28,155,59,.45);}50%{box-shadow:0 0 0 9px rgba(28,155,59,0);}}
 @media (prefers-reduced-motion: reduce){.einfuehrung-ziel{animation:none;}}
+
+/* ---------- Passwort vergessen ---------- */
+.pr-text{font-size:13.5px;line-height:1.55;color:var(--tinte-2);margin:0 0 12px;}
+.pr-text b{color:var(--tinte);}
+#pr-code{letter-spacing:.3em;font-size:18px;font-variant-numeric:tabular-nums;}

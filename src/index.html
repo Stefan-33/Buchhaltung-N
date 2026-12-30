@@ -40,7 +40,32 @@
     </label>
     <p id="login-fehler" class="login-fehler" hidden></p>
     <button type="button" id="login-knopf" class="knopf knopf-voll login-knopf">Anmelden</button>
+    <p class="login-hinweis" style="text-align:center"><button type="button" class="knopf-link" id="pr-oeffnen">Passwort vergessen?</button></p>
   </form>
+
+  <!-- Passwort vergessen: Code steht in einer Datei im Dokumente-Ordner
+       dieses PCs (auth.rs) - so kann nur, wer an diesem PC sitzt, ein neues
+       Passwort setzen. -->
+  <div id="pr-karte" class="login-karte" hidden>
+    <h2 style="font-size:19px;margin:0 0 6px">Passwort vergessen</h2>
+    <div id="pr-schritt1">
+      <p class="pr-text">Kein Problem. Das Programm legt auf diesem PC eine Datei mit einem <b>Code</b> an:<br>
+        <b>Dokumente › Atelierbuch Straub › Passwort-Code.txt</b><br>
+        Der Ordner öffnet sich gleich von selbst – die Datei doppelklicken, dann steht der Code drin.</p>
+      <button type="button" class="knopf knopf-voll login-knopf" id="pr-anfordern">Code anfordern</button>
+    </div>
+    <div id="pr-schritt2" hidden>
+      <p class="pr-text" id="pr-datei"></p>
+      <label class="feld"><span>Benutzername</span><select id="pr-konto"></select></label>
+      <label class="feld"><span>Code aus der Datei (6 Ziffern)</span><input id="pr-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+      <label class="feld"><span>Neues Passwort (mind. 6 Zeichen)</span><input id="pr-pw1" type="password" autocomplete="new-password"></label>
+      <label class="feld"><span>Neues Passwort wiederholen</span><input id="pr-pw2" type="password" autocomplete="new-password"></label>
+      <button type="button" class="knopf knopf-voll login-knopf" id="pr-speichern">Passwort speichern &amp; anmelden</button>
+      <p class="login-hinweis" style="text-align:center"><button type="button" class="knopf-link" id="pr-neu">Neuen Code anfordern</button></p>
+    </div>
+    <p id="pr-fehler" class="login-fehler" hidden></p>
+    <p class="login-hinweis" style="text-align:center"><button type="button" class="knopf-link" id="pr-zurueck">Zurück zur Anmeldung</button></p>
+  </div>
 </div>
 
 <!-- ============ ERSTEINRICHTUNG ============ -->

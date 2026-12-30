@@ -262,6 +262,65 @@
       .finally(function () { knopfSperren(elEinrichtungKnopf, false); });
   }
 
+  // ---- Passwort vergessen (Code aus einer Datei auf diesem PC, auth.rs) ----
+  var elPrKarte = document.getElementById("pr-karte");
+  var elPrFehler = document.getElementById("pr-fehler");
+  function prFehler(text) { elPrFehler.textContent = text; elPrFehler.hidden = !text; }
+  function prAnsicht(reset) {
+    elLoginFormular.hidden = reset;
+    elPrKarte.hidden = !reset;
+    prFehler("");
+    if (reset) {
+      document.getElementById("pr-schritt1").hidden = false;
+      document.getElementById("pr-schritt2").hidden = true;
+      ["pr-code", "pr-pw1", "pr-pw2"].forEach(function (id) { document.getElementById(id).value = ""; });
+    } else {
+      document.getElementById("login-benutzername").focus();
+    }
+  }
+  function prAnfordern(knopf) {
+    prFehler("");
+    knopfSperren(knopf, true);
+    invoke("passwort_reset_starten")
+      .then(function (r) {
+        var vorher = document.getElementById("login-benutzername").value.trim();
+        document.getElementById("pr-konto").innerHTML = r.konten.map(function (k) {
+          return '<option value="' + escapeHtml(k.benutzername) + '"' + (k.benutzername === vorher ? " selected" : "") + ">" +
+            escapeHtml(k.benutzername) + " (" + escapeHtml(k.anzeigename) + ")</option>";
+        }).join("");
+        document.getElementById("pr-datei").innerHTML = "Der Code steht jetzt in <b>" + escapeHtml(r.datei) +
+          "</b>. Er gilt 30 Minuten.";
+        document.getElementById("pr-schritt1").hidden = true;
+        document.getElementById("pr-schritt2").hidden = false;
+        document.getElementById("pr-code").value = "";
+        document.getElementById("pr-code").focus();
+      })
+      .catch(function (e) { prFehler(fehlerText(e)); })
+      .finally(function () { knopfSperren(knopf, false); });
+  }
+  function prSpeichern() {
+    var knopf = document.getElementById("pr-speichern");
+    var code = document.getElementById("pr-code").value.replace(/\s/g, "");
+    var pw1 = document.getElementById("pr-pw1").value, pw2 = document.getElementById("pr-pw2").value;
+    if (!/^\d{6}$/.test(code)) { prFehler("Bitte den 6-stelligen Code aus der Datei eintippen."); return; }
+    if (pw1.length < 6) { prFehler("Das neue Passwort braucht mindestens 6 Zeichen."); return; }
+    if (pw1 !== pw2) { prFehler("Die beiden Passwörter stimmen nicht überein."); return; }
+    prFehler("");
+    knopfSperren(knopf, true);
+    invoke("passwort_reset_abschliessen", { code: code, benutzername: document.getElementById("pr-konto").value, neues_passwort: pw1 })
+      .then(function (benutzer) { prAnsicht(false); elPrKarte.hidden = true; nachAnmeldung(benutzer); })
+      .catch(function (e) { prFehler(fehlerText(e)); })
+      .finally(function () { knopfSperren(knopf, false); });
+  }
+  document.getElementById("pr-oeffnen").addEventListener("click", function () { prAnsicht(true); });
+  document.getElementById("pr-zurueck").addEventListener("click", function () { prAnsicht(false); });
+  document.getElementById("pr-anfordern").addEventListener("click", function () { prAnfordern(this); });
+  document.getElementById("pr-neu").addEventListener("click", function () { prAnfordern(this); });
+  document.getElementById("pr-speichern").addEventListener("click", prSpeichern);
+  ["pr-code", "pr-pw1", "pr-pw2"].forEach(function (id) {
+    document.getElementById(id).addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); prSpeichern(); } });
+  });
+
   elLoginKnopf.addEventListener("click", loginAbsenden);
   elEinrichtungKnopf.addEventListener("click", einrichtungAbsenden);
 
@@ -282,6 +341,8 @@
 
   document.getElementById("abmeldenKnopf").addEventListener("click", function () {
     einfuehrungSchliessen(false);
+    elLoginFormular.hidden = false;
+    document.getElementById("pr-karte").hidden = true;
     aktuellerBenutzer = null;
     bildschirmZeigen(elProgramm, false);
     bildschirmZeigen(elLoginBuehne, true);
